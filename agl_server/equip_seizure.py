@@ -128,11 +128,38 @@ def seizure_wave_count(info: dict) -> int:
     return min(wave, limit)
 
 
+def seizure_residual(wave_count: int) -> int:
+    """波次三档残余：20–39 波按 5 波一段逐波爬坡，40 波入口 100、41 波起 200。
+
+    由 3070116 的 20→43 波共 22 个波次实测反推，3070117/3070119/3070121
+    在 20/21/22/25/26/36/41/42/43 波复用复核，逐局零偏差。
+    """
+    if wave_count < 20:
+        return 0
+    if wave_count >= 40:
+        return 100 if wave_count == 40 else 200
+    tier = max(t for t in (20, 25, 30, 35) if t <= wave_count)
+    index = wave_count - tier
+    step = index * 100 if tier == 20 else (index + 1) * 100
+    return min(500, step)
+
+
 def calc_equip_seizure_score(wave_count: int) -> int:
-    """保留 PR 波次计分候选公式，仅供后续对照官服战报验证。"""
+    """按官服波次计分：每波 300，加波次三档与段内残余，41 波后逐波递增。
+
+    59 局官服 35013 回放逐局零偏差；档位 20/25/30/35/40 分别 +500/+1000/
+    +500/+500/+500，残余见 seizure_residual。
+    """
+    if wave_count <= 0:
+        return 0
     score = wave_count * 300
-    return min(24000, score + sum(bonus for wave, bonus in ((20, 1000), (30, 1100), (40, 1200))
-                                if wave_count >= wave))
+    for tier, bonus in ((20, 500), (25, 1000), (30, 500), (35, 500), (40, 500)):
+        if wave_count >= tier:
+            score += bonus
+    if wave_count > 41:
+        score += (wave_count - 41) * 100
+    score += seizure_residual(wave_count)
+    return min(24000, max(300, score))
 
 
 def settle_equip_seizure(user: dict, battle: dict, result: int | None = None,
