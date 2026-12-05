@@ -4,11 +4,13 @@ from copy import deepcopy
 
 from .battle_progress import progress
 from .battle_rewards import drop_config, roll_drops, grant_rewards
-from .challenge_data import (boss_area, boss_group_ids, boss_option_ids, challenge_catalog,
+from .challenge_data import (boss_advance, boss_advance_pool, boss_area, boss_group_ids,
+                            boss_option_ids, challenge_catalog,
                             rogue_score_reward_ids, rogue_selection_catalog)
 
-CHALLENGE_COMMANDS = {44012, 44024, 44026, 44028, 44030, 45004, 45006, 45104,
-                      45108, 45110, 45204, 55002, 55004, 55006, 55012, 55020, 88100, 88316}
+CHALLENGE_COMMANDS = {44012, 44024, 44026, 44028, 44030, 45004, 45006, 45102, 45104,
+                      45106, 45108, 45110, 45112, 45204, 55002, 55004, 55006,
+                      55012, 55020, 88100, 88316}
 
 
 def challenge_request(user: dict, command: int, request: dict) -> dict:
@@ -91,17 +93,25 @@ def challenge_request(user: dict, command: int, request: dict) -> dict:
                 raise ValueError('梦境星数不足或已经领奖')
             rewards = roll_drops(drop_config(drop), 1)
             claimed.append(star)
+    elif command == 45106:
+        from .dream_advance import reset_boss
+        boss_id = request.get('boss_id', request.get('id'))
+        reset_boss(user, boss_id)
+    elif command in (45102, 45112):
+        from .dream_advance import claim_points
+        rewards = claim_points(user, request['point'] if command == 45102 else None)
+        response['item_list'] = rewards
     elif command in (45104, 45108, 45110):
         group = request.get('id', request.get('group_id'))
         if command == 45110:
-            valid = group in catalog['boss_groups'] or str(group) in catalog['boss_groups']
+            valid = group in boss_group_ids(user, boss_area(user))[:boss_area(user)['boss_nums']]
         else:
-            valid = any(c['id'] == group for c in catalog['advance_pool'])
+            from .dream_advance import current_boss
+            config, pool = current_boss(user, group)
+            valid = True
         if not valid:
             raise ValueError('梦境分组不存在')
         if command == 45104:
-            config = next(c for c in catalog['advance'] if c['type'] == 2)
-            pool = next(c for c in catalog['advance_pool'] if c['id'] == group)
             if not 1 <= request['diffculty_index'] <= len(config['monster_value']):
                 raise ValueError('梦境难度无效')
             affixes = boss_option_ids(request.get('affix_index_list', []), pool['affix_pool'],
@@ -114,12 +124,20 @@ def challenge_request(user: dict, command: int, request: dict) -> dict:
             }
         else:
             heroes = request['heroes_cfg']
+            if command == 45108:
+                from .dream_advance import validate_team
+                validate_team(user, group, heroes)
             if len(heroes) > 3 or any(h and h not in {x['id'] for x in user['heroes']} for h in heroes):
                 raise ValueError('梦境编队角色无效')
             user.setdefault('boss_teams', {})[str(group)] = list(heroes)
     elif command == 45204:
-        user['boss_teams'] = {}
-        user['boss_affixes'] = {}
+        from .dream_advance import advance_mode, reset_boss
+        advance = boss_advance(user)
+        if advance_mode(user, advance['id'])['claimed']:
+            raise ValueError('梦境已领取积分奖励，不能重置难度')
+        for boss in boss_advance_pool(user, advance):
+            reset_boss(user, boss['id'])
+        user['boss_mode'] = 0
     elif command == 88100:
         template = next((row for row in catalog['rogue'] if row['id'] == request['template_id']), None)
         configs = rogue_selection_catalog()

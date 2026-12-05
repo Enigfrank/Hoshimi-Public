@@ -73,6 +73,13 @@ def repeated_integers(values: list) -> list[int]:
     return result
 
 
+def _unknown_field_value(value):
+    """未知 bytes 保持原始十六进制，不猜测消息结构或递归解析。"""
+    if isinstance(value, int):
+        return value
+    return '0x' + value.hex()
+
+
 def battle_report(data: bytes) -> dict:
     """保留结算统计、物品计数和每个角色的真实剩余生命。"""
     decoded = fields(data)
@@ -80,4 +87,9 @@ def battle_report(data: bytes) -> dict:
     result['characters'] = [{str(k): v[0] for k, v in fields(c).items()} for c in decoded.get(10, [])]
     for key in range(12, 19):
         result[str(key)] = repeated_integers(decoded.get(key, []))
+    # 未归档字段仅保留原始证据；没有描述时不能按任意数字三元组猜 NPC 生命。
+    for key, values in decoded.items():
+        if 1 <= key <= 18:
+            continue
+        result[f'x{key}'] = [_unknown_field_value(v) for v in values]
     return result

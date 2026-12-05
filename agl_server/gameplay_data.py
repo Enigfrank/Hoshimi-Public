@@ -205,6 +205,9 @@ def battle_progress_pushes(user: dict, stage_type: int) -> list[tuple]:
     elif stage_type == 93:
         from .neural_matrix import neural_data, neural_state
         data = [(89801, neural_data(user)), (89811, {'score': neural_state(user)['last_score']})]
+    elif stage_type == 53:
+        from .challenge_data import seizure_data
+        data = [(35011, seizure_data(user))]
     elif stage_type == 8:
         from .challenge_data import enchantment_data
         data = [(24009, story_progress(user)), (42001, enchantment_data(user))]
@@ -244,7 +247,7 @@ def battle_progress_pushes(user: dict, stage_type: int) -> list[tuple]:
                 data.append((68177 if stage_type == 86 else 68183, {'pass_stage': current}))
             data.append((60201, combat_point_data(user, 323801 if stage_type == 86 else 3639701)))
     else:
-        commands = {7: {41001}, 10: {45001}, 100: {45101}, 11: {44009},
+        commands = {7: {41001}, 10: {45001}, 100: {45101, 45201}, 11: {44009},
                     35: {44023}, 1003: {55001}, 67: {75009}}.get(stage_type, set())
         data = [(cmd, value) for cmd, value in challenge_pushes(user) if cmd in commands]
     data += training_battle_pushes(user)

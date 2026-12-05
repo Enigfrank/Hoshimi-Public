@@ -5,6 +5,7 @@ import random
 import time
 
 from .gameplay_protocol import read_client_data
+from .equip_seizure import seizure_data, claim_equip_seizure_rewards, settle_equip_seizure
 from .polyhedron_game import polyhedron_data
 from .equip_exploration import exploration_pushes
 from .battle_progress import progress, tower_progress
@@ -170,7 +171,7 @@ def boss_area(user: dict, area_id=None) -> dict:
                 return area
             if area_id is not None:
                 raise ValueError('梦境周期无效')
-    if user.get('account_template') == 'normal':
+    if user.get('account_template') == 'normal' and not user.get('official_unlock'):
         level = user.get('level', 1)
         return next((row for row in catalog if row['level'][0] <= level <= row['level'][1]), catalog[0])
     return next(row for row in catalog if row['range_id'] == 4)
@@ -216,6 +217,30 @@ def boss_activity_options(user: dict) -> dict:
     return {'area_id': current['range_id'], 'boss_group_id': selected, 'areas': areas}
 
 
+def boss_advance(user: dict) -> dict:
+    """迁移旧档直接保存的配置 ID，难度与普通/扭曲模式分开保存。"""
+    c = challenge_catalog()
+    legacy = next((row for row in c['advance'] if row['id'] == user.get('boss_mode')), None)
+    if legacy is not None:
+        user['boss_mode'] = legacy['type']
+        user['boss_advance_id' if legacy['type'] == 2 else 'boss_area_id'] = legacy['id']
+    raw = user.get('boss_advance_id', 101)
+    try:
+        selected = int(raw or 0)
+    except (TypeError, ValueError):
+        selected = 0
+    if selected not in (101, 102):
+        selected = 101
+    return next(x for x in c['advance'] if x['id'] == selected)
+
+
+def boss_advance_pool(user: dict, advance: dict) -> list[dict]:
+    """扭曲梦境Ⅰ用 20001 段，Ⅱ用 30001 段；与官服 45101.boss_list 的 ID 对齐。"""
+    start = 20001 if advance['id'] == 101 else 30001
+    pool = [x for x in challenge_catalog()['advance_pool'] if start <= x['id'] < start + 100]
+    return pool[:advance['boss_nums']]
+
+
 def boss_option_ids(values: list[int], choices: list[int], types: dict, *, legacy=False) -> list[int]:
     """校验选项 ID 和互斥类型，并转换旧存档保存的数组下标。"""
     selected = {}
@@ -235,10 +260,12 @@ def boss_option_ids(values: list[int], choices: list[int], types: dict, *, legac
 
 def boss_data(user: dict) -> list[tuple]:
     """初始化梦境普通与扭曲模式，所选层级保存在账号中。"""
+    from .dream_advance import advance_mode, boss_record, open_difficulties
     c = challenge_catalog()
+    advance = boss_advance(user)
     area = boss_area(user)
+    pool = boss_advance_pool(user, advance)
     active_groups = boss_group_ids(user, area)[:area['boss_nums']]
-    advance = next(x for x in c['advance'] if x['type'] == 2)
     groups = []
     for group_id in active_groups:
         stages = c['boss_groups'][str(group_id)]
@@ -250,24 +277,29 @@ def boss_data(user: dict) -> list[tuple]:
                        'star_info': [{'stage_id': s, 'star_list': progress(user,10,s).get('stars', [])}
                                      for s in completed]})
     bosses = []
-    for pool in c['advance_pool'][:advance['boss_nums']]:
-        saved = user.get('boss_affixes', {}).get(str(pool['id']), {})
+    for boss in pool:
+        completed = boss_record(user, advance['id'], boss['id'])
+        saved = user.get('boss_affixes', {}).get(str(boss['id']), {})
         legacy = not saved.get('uses_option_ids')
         bosses.append({
-            'id': pool['id'], 'unlock_timestamp': 0, 'max_point': 0,
+            'id': boss['id'], 'unlock_timestamp': 0,
+            'max_point': completed.get('max_point', 0),
             'diffculty_index': saved.get('diffculty_index', 1),
+            'last_heroes_cfg': user.get('boss_teams', {}).get(str(boss['id']), []),
+            'used_heroes': sorted(completed.get('used_heroes', completed.get('last_heroes', []))),
             'affix_index_list': boss_option_ids(saved.get('affix_index_list', []),
-                                               pool['affix_pool'], c['advance_option_types'], legacy=legacy),
+                                               boss['affix_pool'], c['advance_option_types'], legacy=legacy),
             'time_index_list': boss_option_ids(saved.get('time_index_list', []),
-                                              pool['time_pool'], c['advance_time_types'], legacy=legacy),
+                                              boss['time_pool'], c['advance_time_types'], legacy=legacy),
         })
     return [
-        (45201, {'mode': user.get('boss_mode', 0), 'next_refresh_time': period_window('dream')[1],
-                 'difficulty_list': [x['id'] for x in c['advance']
-                                     if user.get('account_template') != 'normal' or x['open_condition'] <= user['level']]}),
+        (45201, {'mode': user.get('boss_mode', 0),
+                 'next_refresh_time': period_window('dream')[1],
+                 'difficulty_list': open_difficulties(user)}),
         (45001, {'area_id': area['range_id'], 'use_times': 0,
-                 'boss_challenge_list': groups, 'receive_star_list': user.get('boss_star_rewards', [])}),
-        (45101, {'advance_id': advance['id'], 'boss_list': bosses}),
+                 'boss_challenge_list': groups, 'receive_star_list': user.get('boss_star_rewards') or []}),
+        (45101, {'advance_id': advance['id'], 'boss_list': bosses,
+                 'receive_point_list': advance_mode(user, advance['id'])['claimed']}),
     ]
 
 
@@ -488,8 +520,7 @@ def challenge_pushes(user: dict) -> list[tuple]:
     return [
         (42001, enchantment_data(user)),
         *exploration_pushes(user),
-        (35011, {'stage_id': c['seizure'][0], 'challenge_rate': 1,
-                 'affix_info': {'refresh_timestamp': refresh}, 'refresh_timestamp': refresh}),
+        (35011, seizure_data(user)),
         (41001, tower_progress(user)),
         *boss_data(user),
         (44007, {'difficulty_list': difficulties,

@@ -145,6 +145,12 @@ def stage_config(stage_type: int, stage_id: int) -> dict:
 def start_battle(user: dict, request: dict, max_times: int = 5) -> tuple[dict, dict]:
     """校验当前关卡、深阱角色占用及所选队伍；扫荡可放宽倍率上限。"""
     common = deepcopy(request['common_info'])
+    if common['type'] == 100:
+        from .dream_advance import prepare_battle
+        dream = prepare_battle(user, common)
+    if common['type'] == 53:
+        from .equip_seizure import prepare_battle
+        seizure = prepare_battle(user, common)
     if common['type'] == 1003:
         from .abyss import prepare_abyss_battle
         abyss = prepare_abyss_battle(user, common)
@@ -280,6 +286,13 @@ def start_battle(user: dict, request: dict, max_times: int = 5) -> tuple[dict, d
     user['last_battle_id'] = battle_id
     battle = {'id': battle_id, 'started': now, 'common': common, 'config': cfg,
               'reported': None, 'settlement': None, 'max_times': max_times}
+    if common['type'] == 100:
+        battle['dream'] = dream
+    if common['type'] == 53:
+        battle['seizure'] = seizure
+    if common['type'] == 52:
+        from .polyhedron_game import battle_context, polyhedron_data
+        battle['polyhedron'] = battle_context(user, polyhedron_data(user))
     if common['type'] == 1003:
         battle['abyss'] = abyss
     if common['type'] == 78:
@@ -337,6 +350,15 @@ def settle_battle(user: dict, battle: dict, battle_id: int) -> dict:
         raise ValueError('战斗 ID 不匹配')
     if battle.get('period_expired'):
         raise ValueError('玩法周期已刷新，请重新进入战斗')
+    if battle['common']['type'] == 100:
+        from .dream_advance import validate_battle
+        validate_battle(user, battle)
+    if battle['common']['type'] == 53:
+        from .equip_seizure import validate_battle
+        validate_battle(user, battle)
+    if battle['common']['type'] == 52:
+        from .polyhedron_game import validate_battle
+        validate_battle(user, battle)
     if battle['common']['type'] == 1003:
         from .abyss import validate_abyss_settlement
         validate_abyss_settlement(user, battle)
@@ -353,6 +375,12 @@ def settle_battle(user: dict, battle: dict, battle_id: int) -> dict:
     if battle['settlement'] is not None:
         return battle['settlement']
     report = battle['reported']
+    if (report is None and battle['common']['type'] == 52
+            and battle['polyhedron']['stage_id'] == 3035199
+            and battle['polyhedron']['event_id'] in (9001, 9002)):
+        # 1-1 的 3035199 是没有敌人的整备房间，54032 可能不带战斗战果。
+        report = {'result': 1, 'info': {}}
+        battle['reported'] = report
     if report is None:
         raise ValueError('尚未收到战斗结果')
     result = min(report['result'], 3)
@@ -381,6 +409,9 @@ def settle_battle(user: dict, battle: dict, battle_id: int) -> dict:
     if common['type'] == 82:
         from .mult_heart_demon import settle_demon_battle
         settle_demon_battle(user, battle)
+    if common['type'] == 53:
+        from .challenge_data import settle_equip_seizure
+        settle_equip_seizure(user, battle, result, info)
     stars = []
     for index, condition in enumerate(battle['config'].get('three_star_need') or [], 1):
         kind = condition[0]
@@ -416,7 +447,11 @@ def settle_battle(user: dict, battle: dict, battle_id: int) -> dict:
     progress_dest = (battle['config']['id'] if common['type'] == 35 or (common['type'] == 74 and common['dest'] == 0)
                      else common['dest'])
     key = f"{common['type']}:{progress_dest}"
-    progress = user.setdefault('battle_progress', {}).setdefault(key, {'clear_times': 0, 'stars': []})
+    if common['type'] == 100:
+        from .dream_advance import validate_battle
+        progress = validate_battle(user, battle)
+    else:
+        progress = user.setdefault('battle_progress', {}).setdefault(key, {'clear_times': 0, 'stars': []})
     times = max(1, min(common.get('battle_times') or 1, battle.get('max_times', 5)))
     if win:
         cost = battle_cost_for(user, common['type'], progress_dest, battle['config'])
@@ -432,6 +467,13 @@ def settle_battle(user: dict, battle: dict, battle_id: int) -> dict:
             update_task_progress(user, 453, times)
         elif common['type'] in (10, 100):
             update_task_progress(user, 405, times, 301)
+            if common['type'] == 100:
+                from .dream_advance import battle_score
+                score = battle_score(battle)
+                progress['max_point'] = max(int(progress.get('max_point') or 0), score)
+                progress['used_heroes'] = sorted(set(progress.get('used_heroes', progress.get('last_heroes', [])))
+                                                | {row['hero_id'] for row in common['hero_list'] if row['hero_id']})
+                battle['boss_score'] = score
         progress['clear_times'] += times
         progress['stars'] = sorted(set(progress['stars']) | {s['star_id'] for s in stars if s['is_achieve']})
         progress['best_time'] = min(progress.get('best_time', seconds), seconds)

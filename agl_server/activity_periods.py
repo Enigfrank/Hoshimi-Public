@@ -72,6 +72,9 @@ def reset_period(user: dict, activity: str) -> None:
             del records[key]
     if activity == 'dream':
         user.pop('boss_star_rewards', None)
+        user.pop('boss_advance_state', None)
+        user.pop('boss_receive_points', None)
+        user['boss_mode'] = 0
     elif activity == 'core':
         _reset_core(user)
         claims = user.get('core_verification_claimed')

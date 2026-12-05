@@ -44,6 +44,10 @@ def _switch_dream_boss(user: dict, area_id=None, group_id=None) -> str:
 
 def _reset_polyhedron(user: dict) -> None:
     """重置多维变量当前路线，保留局外成长、解锁与领取记录。"""
+    user['polyhedron_run_serial'] = user.get('polyhedron_run_serial', 0) + 1
+    user.pop('polyhedron_special_return', None)
+    user.pop('polyhedron_recruit', None)
+    user.pop('polyhedron_pending_combo', None)
     data = polyhedron_data(user)
     data['game']['state'] = 1
     data['game']['progress'] = {

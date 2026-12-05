@@ -42,8 +42,8 @@ from .gameplay_protocol import encode_message, decode_message, message_has_field
 from .battle_data import start_battle, settle_battle, start_story
 from .achievement_story import login_story_line, read_achievement_story
 from .challenge_data import (boss_data, core_data, core_cycle_info, claim_core_rewards,
-                            enchantment_data, challenge_pushes,
-                            refresh_enchantment)
+                            enchantment_data, challenge_pushes, refresh_enchantment,
+                            seizure_data, claim_equip_seizure_rewards)
 from .battle_udp import BattleUDP
 from .reserve_data import save_reserve, save_battle_team
 from .profile_data import profile_data, profile_request, PROFILE_COMMANDS
@@ -1017,7 +1017,9 @@ def handle_tcp_message(opcode: int, flag: int, rpc_id: int, body: bytes, writer=
                 values = polyhedron_request(user, cmd, decode_message(cmd, pb_payload))
                 resp_pb = encode_message(resp_cmd, values)
                 data = polyhedron_data(user)
-                resp_before = [(18001, encode_message(18001, data))]
+                # 66038 只设置连携奥义，官服不跟 18001 状态推送；
+                # 多发会把客户端刚开始的挑战流程重置成转圈。
+                resp_before = [] if cmd == 66038 else [(18001, encode_message(18001, data))]
                 if data['game']['state'] == 3:
                     resp_before.append((18005, encode_message(18005, {'end_info': user.get('polyhedron_settlement', {})})))
                 resp_extra = [(c, encode_message(c, v), 0, 0.0) for c, v in inventory_pushes(user)]
@@ -1345,16 +1347,30 @@ def handle_tcp_message(opcode: int, flag: int, rpc_id: int, body: bytes, writer=
                 print(f'[联合特勤拒绝] {error}')
                 resp_extra = None
                 resp_pb = encode_message(resp_cmd, {} if cmd == 42002 else {'result': 1})
-        elif cmd in (45202, 44010, 44016):
+        elif cmd == 45202:
+            from copy import deepcopy
+            from .dream_advance import select_difficulty
+            resp_cmd = 45203
+            try:
+                if not session or not session.user_data:
+                    raise ValueError('未登录')
+                user = deepcopy(session.user_data)
+                select_difficulty(user, decode_message(cmd, pb_payload)['select'])
+                pushes = boss_data(user)
+                resp_pb = encode_message(resp_cmd, {'result': 0})
+                resp_extra = [(c, encode_message(c, v), 0, 0.0) for c, v in pushes]
+                get_user_manager().save_user(user)
+                session.user_data = user
+            except ValueError as error:
+                print(f'[梦境难度拒绝] {error}')
+                resp_extra = None
+                resp_pb = encode_message(resp_cmd, {'result': 1})
+        elif cmd in (44010, 44016):
             user = session.user_data if session else {}
             request = decode_message(cmd, pb_payload)
-            if cmd == 45202:
-                user['boss_mode'] = request['select']
-                pushes = boss_data(user)
-            else:
-                if cmd == 44016:
-                    user['mythic_difficulty'] = request['difficulty']
-                pushes = [(c, v) for c, v in challenge_pushes(user) if c in (44007, 44009, 44019, 44021, 44023)]
+            if cmd == 44016:
+                user['mythic_difficulty'] = request['difficulty']
+            pushes = [(c, v) for c, v in challenge_pushes(user) if c in (44007, 44009, 44019, 44021, 44023)]
             if session:
                 get_user_manager().save_user(user)
             resp_cmd, resp_pb = cmd + 1, encode_message(cmd + 1, {'result': 0})
@@ -1430,6 +1446,16 @@ def handle_tcp_message(opcode: int, flag: int, rpc_id: int, body: bytes, writer=
                 user['battle_session'] = battle
                 resp_pb = encode_message(resp_cmd, values)
                 resp_extra = [(c, encode_message(c, v), 0, 0.0) for c, v in inventory_pushes(user)]
+                if battle['common']['type'] == 53:
+                    # 35013 必须先于 54033 到达：结算页在 54033 回调里读 GetResultScore，
+                    # 晚到会读到 0，圆环就退回显示战斗时长。
+                    seizure = battle.get('seizure_settlement') or {}
+                    resp_before = [(35013, encode_message(35013, {
+                        'is_valid': bool(seizure.get('is_valid')),
+                        'score': int(seizure.get('score') or 0),
+                        'today_max_score': int(seizure.get('today_max_score') or 0),
+                        'sum_score': int(seizure.get('sum_score') or 0),
+                    }))]
                 resp_extra += battle_progress_pushes(user, battle['common']['type'])
                 if battle['common']['type'] == 1003:
                     # 结算回调立即读取深阱分数和首领阶段，必须先到达客户端。
@@ -1455,6 +1481,25 @@ def handle_tcp_message(opcode: int, flag: int, rpc_id: int, body: bytes, writer=
                 resp_before = []
                 resp_extra = None
                 resp_pb = encode_message(resp_cmd, {'result': 1})
+        elif cmd == 35014:
+            from copy import deepcopy
+            resp_cmd = 35015
+            try:
+                if not session:
+                    raise ValueError('未登录')
+                user = deepcopy(session.user_data)
+                request = decode_message(cmd, pb_payload)
+                values = claim_equip_seizure_rewards(
+                    user, request.get('id_list') or [])
+                resp_pb = encode_message(resp_cmd, values)
+                resp_extra = [(c, encode_message(c, v), 0, 0.0)
+                              for c, v in inventory_pushes(user)]
+                resp_extra.append((35011, encode_message(35011, seizure_data(user)), 0, 0.0))
+                get_user_manager().save_user(user)
+                session.user_data = user
+            except (ValueError, KeyError):
+                resp_extra = None
+                resp_pb = encode_message(resp_cmd, {'result': 1, 'reward_list': []})
         elif cmd == 54034:
             request = decode_message(cmd, pb_payload)
             resp_cmd = 54035
