@@ -1368,12 +1368,51 @@ def handle_tcp_message(opcode: int, flag: int, rpc_id: int, body: bytes, writer=
         elif cmd in (44010, 44016):
             user = session.user_data if session else {}
             request = decode_message(cmd, pb_payload)
+            result = 0
             if cmd == 44016:
-                user['mythic_difficulty'] = request['difficulty']
-            pushes = [(c, v) for c, v in challenge_pushes(user) if c in (44007, 44009, 44019, 44021, 44023)]
+                from .challenge_data import challenge_catalog
+                from .mythic_advance import mythic_normal_push, mythic_period_state
+                mythic_period_state(user)
+                requested = int(request['difficulty'])
+                old = int(user.get('mythic_difficulty', 1))
+                # 领过 X-XIII 或 Ω 任一档奖励后客户端会本地锁死外层难度；
+                # 若仍收到切换外层难度的包则明确拒绝。Ω 内部怨念等级仍可切换。
+                claimed_outer = (any(user.get('mythic_star_rewards', {}).values())
+                                 or bool(user.get('mythic_final_rewards')))
+                if claimed_outer:
+                    result = 1
+                    pushes = []
+                elif requested == 1001:
+                    # 切 Ω 档只推 44023；44019 在下次登录时回 1001（官服 11/30 样本）。
+                    user['mythic_page_difficulty'] = requested
+                    pushes = [(c, v) for c, v in challenge_pushes(user) if c == 44023]
+                elif requested == old:
+                    user['mythic_page_difficulty'] = requested
+                    pushes = [(44009, mythic_normal_push(user, old))]
+                else:
+                    row = next((x for x in challenge_catalog()['mythic'] if x['id'] == requested), None)
+                    if row is None:
+                        result = 1
+                        pushes = []
+                    else:
+                        # 先按旧难度生成 44009，再清掉除目标难度外的本期普通层成绩。
+                        old_push = mythic_normal_push(user, old)
+                        keep = {requested, row['main_partition'], *row['sub_partition_list']}
+                        for difficulty in challenge_catalog()['mythic']:
+                            for partition in (difficulty['main_partition'], *difficulty['sub_partition_list']):
+                                if partition not in keep:
+                                    user.setdefault('battle_progress', {}).pop(f'11:{partition}', None)
+                        user['mythic_difficulty'] = requested
+                        user['mythic_page_difficulty'] = requested
+                        pushes = [(44009, old_push)]
+                # 官服切档样本中 44009/44023 先于 44017 到达，不能用响应后推送。
+                resp_before = [(c, encode_message(c, v)) for c, v in pushes]
+                pushes = []
+            else:
+                pushes = [(c, v) for c, v in challenge_pushes(user) if c in (44007, 44009, 44019, 44021, 44023)]
             if session:
                 get_user_manager().save_user(user)
-            resp_cmd, resp_pb = cmd + 1, encode_message(cmd + 1, {'result': 0})
+            resp_cmd, resp_pb = cmd + 1, encode_message(cmd + 1, {'result': result})
             resp_extra = [(c, encode_message(c, v), 0, 0.0) for c, v in pushes]
         elif cmd == 32108:  # cs_32108 -> sc_32109
             resp_cmd = 32109

@@ -7,6 +7,7 @@ from .battle_rewards import drop_config, roll_drops, grant_rewards
 from .challenge_data import (boss_advance, boss_advance_pool, boss_area, boss_group_ids,
                             boss_option_ids, challenge_catalog,
                             rogue_score_reward_ids, rogue_selection_catalog)
+from .mythic_advance import mythic_period_state
 
 CHALLENGE_COMMANDS = {44012, 44024, 44026, 44028, 44030, 45004, 45006, 45102, 45104,
                       45106, 45108, 45110, 45112, 45204, 55002, 55004, 55006,
@@ -19,6 +20,7 @@ def challenge_request(user: dict, command: int, request: dict) -> dict:
         from .abyss import abyss_request
         return abyss_request(user, command, request)
     catalog = challenge_catalog()
+    mythic_period_state(user)
     rewards = []
     response = {'result': 0}
     if command == 44012:
@@ -28,9 +30,14 @@ def challenge_request(user: dict, command: int, request: dict) -> dict:
         claimed = user.setdefault('mythic_star_rewards', {}).setdefault(str(difficulty), [])
         if not cfg or not 1 <= star <= len(cfg['star_reward_list']) or star in claimed:
             raise ValueError('黑区奖励无效或已领取')
-        if len(progress(user, 11, cfg['main_partition']).get('stars', [])) < star:
+        # 三条星条件可独立达成，不能只看已达成数量；把 101/102/103 映射成 1/2/3。
+        tiers = {int(item) - 100 if 101 <= int(item) <= 103 else int(item)
+                 for item in progress(user, 11, cfg['main_partition']).get('stars', [])}
+        if star not in tiers:
             raise ValueError('主分区星数不足')
         rewards = roll_drops(drop_config(cfg['star_reward_list'][star-1]), 1)
+        # 官服 44013 的 item_list 按道具 ID 降序排列（41301/41302、40701、25）。
+        rewards.sort(key=lambda item: -int(item['id']))
         claimed.append(star)
         response['item_list'] = rewards
     elif command in (44024, 44026, 44028):

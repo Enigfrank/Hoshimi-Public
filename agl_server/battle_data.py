@@ -158,10 +158,10 @@ def start_battle(user: dict, request: dict, max_times: int = 5) -> tuple[dict, d
         from .challenge_data import validate_enchant_stage
         validate_enchant_stage(user, common['dest'])
     if common['type'] == 35:
-        from .challenge_data import challenge_catalog, mythic_final_teams
+        from .challenge_data import challenge_catalog, mythic_cycle, mythic_final_teams
         difficulty = user.get('mythic_final_difficulty', 1)
         final = next((c for c in challenge_catalog()['final'] if c['id'] == difficulty), None)
-        teams = mythic_final_teams(final) if final else []
+        teams = mythic_final_teams(final, mythic_cycle()) if final else []
         index = common['dest']
         # 1-19 级为单队直达选人，客户端可能下发 0、难度号或关卡号而不是队伍 1。
         if len(teams) == 1 and index in (0, difficulty, teams[0][0]):
@@ -485,10 +485,10 @@ def settle_battle(user: dict, battle: dict, battle_id: int) -> dict:
             complete_chapter_stage(user, common['dest'])
         battle['resident_rewards'] = complete_resident_battle(user, battle, seconds, info)
         if common['type'] == 35:
-            from .challenge_data import challenge_catalog, mythic_final_teams
+            from .challenge_data import challenge_catalog, mythic_cycle, mythic_final_teams
             difficulty = battle['final_difficulty']
             final = next(c for c in challenge_catalog()['final'] if c['id'] == difficulty)
-            teams = mythic_final_teams(final)
+            teams = mythic_final_teams(final, mythic_cycle())
             team_index = battle.get('final_team_index', common['dest'])
             stage_id = battle['config']['id']
             if not 1 <= team_index <= len(teams) or stage_id not in teams[team_index - 1]:
