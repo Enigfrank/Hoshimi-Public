@@ -7,6 +7,17 @@ from pathlib import Path
 import sys
 import threading
 
+_log_path = None
+_run_name = datetime.now().strftime('%Y-%m-%dT%H-%M-%S-%f')
+
+
+def client_log_directory(base):
+    """按实际运行日志名称归档客户端文件；无文件日志时沿用本次运行标识。"""
+    directory = Path(base) / 'logs'
+    if _log_path is not None and _log_path.parent == directory.resolve():
+        return _log_path.with_suffix('')
+    return directory / _run_name
+
 
 class _LogHandler(RotatingFileHandler):
     """日志写入失败仅向原始控制台告警，避免递归记录错误。"""
@@ -49,6 +60,7 @@ class _LogStream:
 
 def install_log_capture(base):
     """创建独立启动日志，单文件 10 MiB、保留三份轮转文件。"""
+    global _log_path
     directory = Path(base) / 'logs'
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -59,3 +71,4 @@ def install_log_capture(base):
         print('[日志] 无法创建运行日志，控制台输出不受影响。', file=sys.stderr)
         return
     sys.stdout, sys.stderr = _LogStream(sys.stdout, handler), _LogStream(sys.stderr, handler)
+    _log_path = Path(handler.baseFilename)

@@ -14,9 +14,11 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 import config
 from . import protocol_coverage
+from .client_diagnostic_logs import collect_client_logs
 
 FILE_LIMIT = 4 * 1024 * 1024
-TOTAL_LIMIT = 16 * 1024 * 1024
+SOURCE_LIMIT = 8 * 1024 * 1024
+TOTAL_LIMIT = SOURCE_LIMIT * 3
 FILE_COUNT = 64
 PREVIEW_TTL = 600
 _lock = threading.Lock()
@@ -151,12 +153,13 @@ def build_preview(values):
     files.append({'name': 'protocol-fallback.json', 'selection': 'cumulative_snapshot',
                   'content': json.dumps({'scope': '累计快照，不按所选日志时段过滤', 'fallback': fallback}, ensure_ascii=False, indent=2)})
     for directory, group in ((home / 'logs', 'server-logs'), (client / 'CrashSightLog', 'crashsight-logs')):
-        # 两类日志各保留一半预算，避免服务端日志占满后无法收集闪退日志。
-        collected, _ = collect_logs(directory, group, start, end, warnings, TOTAL_LIMIT // 2)
+        # 三个来源各有独立额度，服务端和客户端采集不会占用 CrashSight 的预算。
+        collected, _ = collect_logs(directory, group, start, end, warnings, SOURCE_LIMIT)
         files.extend(collected)
+    files.extend(collect_client_logs(home / 'logs', start, end, warnings, SOURCE_LIMIT, FILE_LIMIT, FILE_COUNT))
     manifest = {'start': values['start'], 'end': values['end'], 'warnings': warnings,
                 'limits': {'file_bytes': FILE_LIMIT, 'total_read_bytes': TOTAL_LIMIT,
-                           'source_read_bytes': TOTAL_LIMIT // 2, 'files_per_source': FILE_COUNT},
+                           'source_read_bytes': SOURCE_LIMIT, 'files_per_source': FILE_COUNT},
                 'files': [{'name': row['name'], 'selection': row['selection']} for row in files]}
     files.insert(0, {'name': 'manifest.json', 'selection': 'snapshot', 'content': json.dumps(manifest, ensure_ascii=False, indent=2)})
     buffer = BytesIO()

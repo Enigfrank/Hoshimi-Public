@@ -442,7 +442,7 @@
     <section id="diagnostics" class="panel" hidden>
       <div class="panel-header">
         <h2 class="panel-title">诊断包</h2>
-        <p class="panel-desc">收集版本、配置摘要、协议兜底累计快照，以及所选时段的服务端和游戏 CrashSightLog 日志。</p>
+        <p class="panel-desc">收集版本、配置摘要、协议兜底累计快照，以及服务端、HOOK 客户端采集和游戏 CrashSightLog 日志。HOOK 包含事件、会话摘要、Unity 日志与标准输出/错误。</p>
       </div>
       <div class="panel-body">
         <form id="diagnostic-form" class="standard-form">
@@ -467,6 +467,7 @@
           <select id="diagnostic-file" class="form-input" disabled></select>
         </div>
         <pre id="diagnostic-content" class="data-display"></pre>
+        <p class="panel-desc">HOOK 事件按记录时间筛选；摘要和无逐行时间的原始日志按会话时间范围收集，可能包含范围外内容。空文件也会保留，运行中的日志仅保存本次预览的快照。</p>
         <p class="panel-desc">预览有效期为 10 分钟；重新生成会替换上一份。日志不进行自动脱敏，请检查内容后再自行提交到 Issue。诊断包只下载到本机，不自动上传。</p>
       </div>
     </section>

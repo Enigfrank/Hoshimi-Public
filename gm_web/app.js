@@ -369,7 +369,8 @@ submit('diagnostic-form', async form => {
   byId('diagnostic-file').replaceChildren(...preview.files.map((file, index) => {
     const option = document.createElement('option');
     option.value = index;
-    option.textContent = `${file.name} · ${file.size} 字节`;
+    const selection = { observed_filetime: '按事件时间', session_snapshot: '会话摘要', session_window: '按会话范围' }[file.selection];
+    option.textContent = `${file.name} · ${file.size} 字节${selection ? ` · ${selection}` : ''}${file.size === 0 ? ' · 空文件' : ''}`;
     return option;
   }));
   byId('diagnostic-file').disabled = false;

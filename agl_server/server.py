@@ -16,6 +16,7 @@ from config import (
     HTTP_PROXY_PORT,
     HTTPS_DIRECT_PORT,
     ENABLE_HTTPS,
+    AUTO_LAUNCH_CLIENT,
     TCP_GATEWAY_PORT,
     validate_environment,
 )
@@ -1951,7 +1952,7 @@ def _self_test():
     print("[自检] ET、YSTcp 和 Tolua ProtoBridge 自检通过。")
 
 async def main():
-    """启动本地 HTTP 与游戏服务，按配置选择是否启用旧 HTTPS 网关。"""
+    """启动全部监听后接入本机游戏采集，停服时完成采集收尾并关闭监听。"""
     # 1. 环境与依赖自检
     is_ok, issues = validate_environment()
     for issue in issues:
@@ -2003,7 +2004,8 @@ async def main():
             https_server = await asyncio.start_server(handle_direct_https, HOST, HTTPS_DIRECT_PORT, ssl=ssl_ctx)
             print(f"[服务端] 直连 HTTPS 网关正在监听 {HOST}:{HTTPS_DIRECT_PORT}")
         except OSError as e:
-            print(f"[服务端警告] 无法绑定直连 HTTPS 端口 {HOST}:{HTTPS_DIRECT_PORT}: {e}")
+            print(f"[服务端致命错误] 无法绑定直连 HTTPS 端口 {HOST}:{HTTPS_DIRECT_PORT}: {e}")
+            sys.exit(1)
 
     # 6. 启动游戏 TCP 网关
     try:
@@ -2026,7 +2028,24 @@ async def main():
     tasks = [proxy_server.serve_forever(), tcp_server.serve_forever(), publish_scheduled_announcements()]
     if https_server:
         tasks.append(https_server.serve_forever())
-    await asyncio.gather(*tasks)
+    client_task = None
+    if AUTO_LAUNCH_CLIENT:
+        from .client_session import run_client
+        client_task = asyncio.create_task(run_client())
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        if client_task is not None:
+            client_task.cancel()
+            await asyncio.gather(client_task, return_exceptions=True)
+        udp_transport.close()
+        proxy_server.close()
+        tcp_server.close()
+        if https_server is not None:
+            https_server.close()
+        await asyncio.gather(proxy_server.wait_closed(), tcp_server.wait_closed())
+        if https_server is not None:
+            await https_server.wait_closed()
 
 if __name__ == "__main__":
     # 重定向日志同样使用 UTF-8，避免中文输出被系统代码页错误解码。
