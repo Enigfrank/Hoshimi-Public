@@ -446,7 +446,7 @@ def handle_native_battle(packet: bytes, context: dict) -> list[bytes]:
     return []
 
 def handle_tcp_message(opcode: int, flag: int, rpc_id: int, body: bytes, writer=None, session: Optional[ClientSession] = None) -> bytes | None:
-    """处理 ET 与玩法请求；百宝囊全部响应编码后保存，购买先同步状态。"""
+    """处理 ET 与玩法请求；黑区选择与百宝囊全部响应编码后保存。"""
     if opcode == 100:  # Op_ping -> Op_pong
         c_time = decode_ping(body)
         s_time = int(time.time() * 1000)
@@ -1367,15 +1367,31 @@ def handle_tcp_message(opcode: int, flag: int, rpc_id: int, body: bytes, writer=
                 resp_extra = None
                 resp_pb = encode_message(resp_cmd, {'result': 1})
         elif cmd in (44010, 44016):
-            user = session.user_data if session else {}
-            request = decode_message(cmd, pb_payload)
-            if cmd == 44016:
-                user['mythic_difficulty'] = request['difficulty']
-            pushes = [(c, v) for c, v in challenge_pushes(user) if c in (44007, 44009, 44019, 44021, 44023)]
-            if session:
+            from copy import deepcopy
+            resp_cmd = cmd + 1
+            try:
+                if not session or not session.user_data:
+                    raise ValueError('未登录')
+                user = deepcopy(session.user_data)
+                request = decode_message(cmd, pb_payload)
+                if cmd == 44016:
+                    from .mythic_advance import select_mythic_difficulty
+                    select_mythic_difficulty(user, request['difficulty'])
+                pushes = [(c, encode_message(c, v)) for c, v in challenge_pushes(user)
+                          if c in (44007, 44009, 44019, 44021, 44023)]
+                resp_pb = encode_message(resp_cmd, {'result': 0})
+                if cmd == 44016:
+                    # 终末页面先准备；普通成绩在回调清缓存后恢复，44019 再触发界面刷新。
+                    resp_before = [(c, pb) for c, pb in pushes if c in (44021, 44023)]
+                    resp_extra = [(c, pb, 0, 0.0) for c, pb in pushes if c not in (44021, 44023)]
+                else:
+                    resp_extra = [(c, pb, 0, 0.0) for c, pb in pushes]
                 get_user_manager().save_user(user)
-            resp_cmd, resp_pb = cmd + 1, encode_message(cmd + 1, {'result': 0})
-            resp_extra = [(c, encode_message(c, v), 0, 0.0) for c, v in pushes]
+                session.user_data = user
+            except (ValueError, KeyError) as error:
+                print(f'[黑区选择拒绝] 指令={cmd} {error}')
+                resp_before, resp_extra = [], None
+                resp_pb = encode_message(resp_cmd, {'result': 1})
         elif cmd == 32108:  # cs_32108 -> sc_32109
             resp_cmd = 32109
             resp_pb = bridge.encode_sc_32109(result=0)

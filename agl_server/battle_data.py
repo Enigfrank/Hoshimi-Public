@@ -143,8 +143,11 @@ def stage_config(stage_type: int, stage_id: int) -> dict:
 
 
 def start_battle(user: dict, request: dict, max_times: int = 5) -> tuple[dict, dict]:
-    """校验当前关卡、深阱角色占用及所选队伍；扫荡可放宽倍率上限。"""
+    """校验当前关卡、黑区期次及所选队伍；扫荡可放宽倍率上限。"""
     common = deepcopy(request['common_info'])
+    if common['type'] in (11, 35):
+        from .mythic_advance import prepare_mythic_battle
+        mythic = prepare_mythic_battle(user, common)
     if common['type'] == 100:
         from .dream_advance import prepare_battle
         dream = prepare_battle(user, common)
@@ -161,7 +164,7 @@ def start_battle(user: dict, request: dict, max_times: int = 5) -> tuple[dict, d
         from .challenge_data import challenge_catalog, mythic_final_teams
         difficulty = user.get('mythic_final_difficulty', 1)
         final = next((c for c in challenge_catalog()['final'] if c['id'] == difficulty), None)
-        teams = mythic_final_teams(final) if final else []
+        teams = mythic_final_teams(final, mythic['cycle']) if final else []
         index = common['dest']
         # 1-19 级为单队直达选人，客户端可能下发 0、难度号或关卡号而不是队伍 1。
         if len(teams) == 1 and index in (0, difficulty, teams[0][0]):
@@ -286,6 +289,8 @@ def start_battle(user: dict, request: dict, max_times: int = 5) -> tuple[dict, d
     user['last_battle_id'] = battle_id
     battle = {'id': battle_id, 'started': now, 'common': common, 'config': cfg,
               'reported': None, 'settlement': None, 'max_times': max_times}
+    if common['type'] in (11, 35):
+        battle['mythic'] = mythic
     if common['type'] == 100:
         battle['dream'] = dream
     if common['type'] == 53:
@@ -345,11 +350,14 @@ def start_story(request: dict, user: dict | None = None) -> dict:
 
 
 def settle_battle(user: dict, battle: dict, battle_id: int) -> dict:
-    """结算本次通关次数与实际战果；重复结算返回存档，失败不计通关。"""
+    """先校验战斗快照再结算；过期黑区战斗不能写进度或复用缓存。"""
     if not battle or battle['id'] != battle_id:
         raise ValueError('战斗 ID 不匹配')
     if battle.get('period_expired'):
         raise ValueError('玩法周期已刷新，请重新进入战斗')
+    if battle['common']['type'] in (11, 35):
+        from .mythic_advance import validate_mythic_battle
+        validate_mythic_battle(user, battle)
     if battle['common']['type'] == 100:
         from .dream_advance import validate_battle
         validate_battle(user, battle)
@@ -488,11 +496,9 @@ def settle_battle(user: dict, battle: dict, battle_id: int) -> dict:
             from .challenge_data import challenge_catalog, mythic_final_teams
             difficulty = battle['final_difficulty']
             final = next(c for c in challenge_catalog()['final'] if c['id'] == difficulty)
-            teams = mythic_final_teams(final)
+            teams = mythic_final_teams(final, battle['mythic']['cycle'])
             team_index = battle.get('final_team_index', common['dest'])
             stage_id = battle['config']['id']
-            if not 1 <= team_index <= len(teams) or stage_id not in teams[team_index - 1]:
-                raise ValueError('终末黑区路线已变更，请重新开战')
             runs = user.setdefault('mythic_final_runs', {}).setdefault(str(difficulty), {})
             team = runs.setdefault(str(team_index), {'stages': [], 'use_time': 0})
             if stage_id not in team['stages']:
