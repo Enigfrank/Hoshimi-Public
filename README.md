@@ -1,13 +1,13 @@
 # Hoshimi Python 服务端
 
 > **TL;DR（一句话简介）**  
-> 这是深空之眼 Python 服务端的**开源源码库**。负责 HTTP/CONNECT 接入、TCP 游戏网关、UDP 战斗服务、业务玩法逻辑、本地 GM 管理后台，以及客户端扩展（Hoshimi-EXT）的日志采集接收。
+> 这是 Hoshimi Python 服务端的**开源源码库**。负责 HTTP/CONNECT 接入、TCP 游戏网关、UDP 战斗服务、业务玩法逻辑、本地 GM 管理后台，以及客户端扩展（Hoshimi-EXT）的日志采集接收。
 
 > [!WARNING]
 > **重要认知同步**：  
 > 本仓库是**纯源码仓库**，不是开箱即用的游戏整合包！  
 > 运行必须依赖游戏客户端的 `tolua.dll` 和解包好的 Lua 脚本。  
->  如果你只是想痛快玩游戏，请直接前往下载 [Go 编译成品版](https://github.com/Enigfrank/Hoshimi/releases)。
+>  如果你只是想痛快玩游戏，请直接前往下载 [Go 编译成品版](https://github.com/AGHoshimi/Hoshimi/releases)。
 
 ---
 
@@ -75,7 +75,7 @@ python -c "import struct; print(struct.calcsize('P') * 8)"
 仓库不自带游戏文件和 Lua 提取工具，你需要按以下三步对齐资源：
 
 ### 1. 搞定 Lua 脚本
-- **推荐做法**：先下载 [Hoshimi 编译版](https://github.com/Enigfrank/Hoshimi/releases) 执行 `prepare`，执行完后在运行目录下找到 `runtime/lua` 文件夹。
+- **推荐做法**：先下载 [Hoshimi 编译版](https://github.com/AGHoshimi/Hoshimi/releases) 执行 `prepare`，执行完后在运行目录下找到 `runtime/lua` 文件夹。
 - **配置指向**：可以在本地新建 `config_local.py` 将 `LUA_SRC_DIR` 指向该目录；或者直接把里面的所有 Lua 脚本复制到本仓库根目录的 `extracted_lua/` 文件夹下。
 -  确保目录内包含 `p10_pb` 等核心协议依赖模块，版本必须与客户端一致。
 
